@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#121212">
+  <title>Linterna</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 32px;
+      background: #121212;
+      color: #fff;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      transition: background 0.3s;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    body.on { background: #FFF8E1; color: #212121; }
+
+    #btn {
+      width: 220px;
+      height: 220px;
+      border-radius: 50%;
+      border: 4px solid #607D8B;
+      background: #37474F;
+      color: #fff;
+      font-size: 24px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      cursor: pointer;
+      transition: background 0.3s, border-color 0.3s, color 0.3s, transform 0.1s;
+    }
+    #btn:active { transform: scale(0.96); }
+    #btn:disabled { opacity: 0.5; }
+    body.on #btn {
+      background: #FFD54F;
+      border-color: #FFB300;
+      color: #212121;
+      box-shadow: 0 0 60px rgba(255, 213, 79, 0.8);
+    }
+
+    #msg {
+      min-height: 1.5em;
+      max-width: 320px;
+      padding: 0 16px;
+      text-align: center;
+      font-size: 15px;
+      opacity: 0.8;
+    }
+    video { display: none; }
+  </style>
+</head>
+<body>
+  <button id="btn">ENCENDER</button>
+  <p id="msg"></p>
+  <video id="video" playsinline muted></video>
+
+  <script>
+    const btn = document.getElementById('btn');
+    const msg = document.getElementById('msg');
+    const video = document.getElementById('video');
+
+    let track = null;   // pista de vídeo de la cámara con flash
+    let on = false;
+
+    function setUi(state) {
+      on = state;
+      document.body.classList.toggle('on', on);
+      btn.textContent = on ? 'APAGAR' : 'ENCENDER';
+    }
+
+    function hasTorch(t) {
+      const caps = t.getCapabilities ? t.getCapabilities() : {};
+      return !!caps.torch;
+    }
+
+    // Abre la cámara trasera; si no tiene flash, prueba el resto de cámaras
+    async function getTorchTrack() {
+      let stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } }
+      });
+      let t = stream.getVideoTracks()[0];
+      if (hasTorch(t)) return { stream, t };
+      t.stop();
+
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      for (const d of devices.filter(d => d.kind === 'videoinput')) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { deviceId: { exact: d.deviceId } }
+        });
+        t = stream.getVideoTracks()[0];
+        if (hasTorch(t)) return { stream, t };
+        t.stop();
+      }
+      return null;
+    }
+
+    async function turnOn() {
+      const found = await getTorchTrack();
+      if (!found) {
+        msg.textContent = 'Este navegador no puede controlar el flash de tu móvil. Prueba con Chrome en Android.';
+        return;
+      }
+      track = found.t;
+      // Algunos móviles necesitan que el vídeo esté reproduciéndose
+      video.srcObject = found.stream;
+      await video.play().catch(() => {});
+      await track.applyConstraints({ advanced: [{ torch: true }] });
+      msg.textContent = '';
+      setUi(true);
+    }
+
+    async function turnOff() {
+      if (track) {
+        try { await track.applyConstraints({ advanced: [{ torch: false }] }); } catch (e) {}
+        track.stop();   // libera la cámara para ahorrar batería
+        track = null;
+      }
+      video.srcObject = null;
+      setUi(false);
+    }
+
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        if (on) await turnOff();
+        else await turnOn();
+      } catch (e) {
+        if (e.name === 'NotAllowedError') {
+          msg.textContent = 'Necesito permiso de cámara para usar el flash. Actívalo en los ajustes del sitio.';
+        } else if (e.name === 'NotReadableError') {
+          msg.textContent = 'La cámara está en uso por otra app.';
+        } else {
+          msg.textContent = 'No se pudo encender la linterna: ' + e.message;
+        }
+        await turnOff();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Si sales de la página el navegador corta la cámara: deja la UI coherente
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && on) turnOff();
+    });
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      btn.disabled = true;
+      msg.textContent = 'Abre esta página por HTTPS en Chrome para Android.';
+    }
+  </script>
+</body>
+</html>
